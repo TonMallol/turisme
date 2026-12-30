@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'travelpayouts' => [
+        'token' => env('TRAVELPAYOUTS_API_TOKEN'),
+        'endpoint' => env('TRAVELPAYOUTS_API_ENDPOINT', 'https://api.travelpayouts.com/graphql/v1/query'),
+    ],
+
 ];
