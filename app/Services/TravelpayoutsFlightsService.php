@@ -64,11 +64,11 @@ class TravelpayoutsFlightsService
         $endpoint = (string) config('services.travelpayouts.endpoint');
 
         if ($token === '') {
-            throw new RuntimeException('Falta configurar la clau TRAVELPAYOUTS_API_TOKEN a l\'entorn.');
+            throw new RuntimeException(__('flights.errors.missing_token'));
         }
 
         if ($endpoint === '') {
-            throw new RuntimeException('Falta configurar l\'endpoint de Travelpayouts.');
+            throw new RuntimeException(__('flights.errors.missing_endpoint'));
         }
 
         $departMonth = Carbon::parse($departDate)->startOfMonth()->toDateString();
@@ -93,26 +93,26 @@ class TravelpayoutsFlightsService
                 ])
                 ->throw();
         } catch (ConnectionException $exception) {
-            throw new RuntimeException('No s\'ha pogut connectar amb el servei de vols.', previous: $exception);
+            throw new RuntimeException(__('flights.errors.connection_failed'), previous: $exception);
         } catch (RequestException $exception) {
             $status = $exception->response->status();
 
             if (in_array($status, [401, 403], true)) {
                 throw new RuntimeException(
-                    "La clau API de Travelpayouts no és vàlida o no té permisos (HTTP {$status}). Revisa TRAVELPAYOUTS_API_TOKEN al fitxer .env.",
+                    __('flights.errors.unauthorized', ['status' => $status]),
                     previous: $exception,
                 );
             }
 
             if ($status === 429) {
                 throw new RuntimeException(
-                    'S\'ha superat el límit de peticions del servei de vols. Torna-ho a provar més tard.',
+                    __('flights.errors.rate_limited'),
                     previous: $exception,
                 );
             }
 
             throw new RuntimeException(
-                "El servei de vols ha retornat un error (HTTP {$status}).",
+                __('flights.errors.http_error', ['status' => $status]),
                 previous: $exception,
             );
         }
@@ -120,11 +120,11 @@ class TravelpayoutsFlightsService
         $payload = $response->json();
 
         if (! is_array($payload)) {
-            throw new RuntimeException('La resposta del servei de vols no és vàlida.');
+            throw new RuntimeException(__('flights.errors.invalid_response'));
         }
 
         if (! empty($payload['errors'])) {
-            throw new RuntimeException('El servei de vols ha retornat un error en la consulta.');
+            throw new RuntimeException(__('flights.errors.graphql_error'));
         }
 
         $rawFlights = data_get($payload, 'data.prices_one_way', []);

@@ -3,8 +3,10 @@
 use App\Livewire\Vols\Pages\VolsPage;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
-});
+Route::redirect('/', '/'.config('app.locale', 'en'), 301)->name('home');
 
-Route::livewire('/flights', VolsPage::class)->name('flights-page');
+Route::prefix('{locale}')
+    ->whereIn('locale', config('app.available_locales', ['en', 'ca']))
+    ->group(function (): void {
+        Route::livewire('/', VolsPage::class)->name('flights-page');
+    });

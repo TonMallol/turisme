@@ -3,17 +3,17 @@
         <aside class="col-12 col-lg-4 col-xl-3">
             <div class="card shadow-sm">
                 <div class="card-header bg-body fw-semibold">
-                    <h1 class="h5 mb-0">Cercador de vols</h1>
+                    <h1 class="h5 mb-0">{{ __('flights.page_title') }}</h1>
                 </div>
                 <div class="card-body">
                     <form wire:submit="search" novalidate>
                         <div class="mb-3 position-relative">
-                            <label for="originQuery" class="form-label">Origen</label>
+                            <label for="originQuery" class="form-label">{{ __('flights.origin_label') }}</label>
                             <input
                                 id="originQuery"
                                 type="text"
                                 class="form-control @error('origin') is-invalid @enderror"
-                                placeholder="Ex.: Barcelona o BCN"
+                                placeholder="{{ __('flights.origin_placeholder') }}"
                                 autocomplete="off"
                                 wire:model.live.debounce.300ms="originQuery"
                             >
@@ -39,12 +39,12 @@
                         </div>
 
                         <div class="mb-3 position-relative">
-                            <label for="destinationQuery" class="form-label">Destí</label>
+                            <label for="destinationQuery" class="form-label">{{ __('flights.destination_label') }}</label>
                             <input
                                 id="destinationQuery"
                                 type="text"
                                 class="form-control @error('destination') is-invalid @enderror"
-                                placeholder="Ex.: Madrid o MAD"
+                                placeholder="{{ __('flights.destination_placeholder') }}"
                                 autocomplete="off"
                                 wire:model.live.debounce.300ms="destinationQuery"
                             >
@@ -70,7 +70,7 @@
                         </div>
 
                         <div class="mb-3">
-                            <label for="departDate" class="form-label">Data de sortida</label>
+                            <label for="departDate" class="form-label">{{ __('flights.depart_label') }}</label>
                             <input
                                 id="departDate"
                                 type="date"
@@ -92,14 +92,14 @@
                                 wire:model="noLowcost"
                             >
                             <label class="form-check-label" for="noLowcost">
-                                Exclou aerolínies low-cost
+                                {{ __('flights.no_lowcost_label') }}
                             </label>
                         </div>
 
                         <div class="d-grid">
                             <button type="submit" class="btn btn-primary" wire:loading.attr="disabled" wire:target="search">
                                 <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" wire:loading wire:target="search"></span>
-                                Cerca vols
+                                {{ __('flights.search_button') }}
                             </button>
                         </div>
                     </form>
@@ -107,7 +107,7 @@
             </div>
         </aside>
 
-        <section class="col-12 col-lg-8 col-xl-9" aria-label="Resultats de vols">
+        <section class="col-12 col-lg-8 col-xl-9" aria-label="{{ __('flights.results_section_label') }}">
             <div class="card shadow-sm mb-3">
                 <div class="card-body py-2">
                     <div class="row g-2 align-items-center">
@@ -122,9 +122,9 @@
                                 type="button"
                                 class="btn btn-outline-danger"
                                 wire:click="resetFilters"
-                                aria-label="Reinicia els filtres"
+                                aria-label="{{ __('flights.reset_filters_aria') }}"
                             >
-                                Reinicia filtres
+                                {{ __('flights.reset_filters') }}
                             </button>
                         </div>
                     </div>

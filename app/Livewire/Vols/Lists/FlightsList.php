@@ -2,12 +2,16 @@
 
 namespace App\Livewire\Vols\Lists;
 
-use App\Models\FlightOneWay;
-use App\Models\FlightSearchOneWay;
+use App\Data\FlightOffer;
 use App\Services\TravelpayoutsFlightsService;
-use Illuminate\Support\Facades\DB;
+use Carbon\CarbonImmutable;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Livewire\Attributes\On;
 use Livewire\Component;
@@ -22,9 +26,17 @@ class FlightsList extends Component
 
     public const int DEFAULT_PER_PAGE = 6;
 
+    public const int CACHE_TTL_MINUTES = 15;
+
     protected string $paginationTheme = 'bootstrap';
 
-    public ?int $searchId = null;
+    public ?string $origin = null;
+
+    public ?string $destination = null;
+
+    public ?string $depart = null;
+
+    public bool $noLowcost = true;
 
     public string $search = '';
 
@@ -57,8 +69,8 @@ class FlightsList extends Component
         ]);
 
         if ($validator->fails()) {
-            $this->errorMessage = 'Els paràmetres de la cerca no són vàlids.';
-            $this->searchId = null;
+            $this->errorMessage = __('flights.validation.invalid_search_params');
+            $this->clearActiveSearch();
             $this->hasSearched = true;
             $this->resetPage();
 
@@ -66,53 +78,30 @@ class FlightsList extends Component
         }
 
         $validated = $validator->validated();
+        $normalizedNoLowcost = (bool) $validated['noLowcost'];
 
         try {
-            $results = $flightsService->searchOneWay(
+            $this->fetchCachedOffers(
                 origin: $validated['origin'],
                 destination: $validated['destination'],
-                departDate: $validated['depart'],
-                limit: 30,
-                noLowcost: (bool) $validated['noLowcost'],
+                depart: $validated['depart'],
+                noLowcost: $normalizedNoLowcost,
+                flightsService: $flightsService,
             );
         } catch (RuntimeException $exception) {
-            $previous = $exception->getPrevious();
-
-            Log::warning('Error cercant vols a Travelpayouts', [
-                'origin' => $validated['origin'],
-                'destination' => $validated['destination'],
-                'depart' => $validated['depart'],
-                'message' => $exception->getMessage(),
-                'cause' => $previous?->getMessage(),
-            ]);
-
+            $this->logApiFailure($validated['origin'], $validated['destination'], $validated['depart'], $exception);
             $this->errorMessage = $exception->getMessage();
-            $this->searchId = null;
+            $this->clearActiveSearch();
             $this->hasSearched = true;
             $this->resetPage();
 
             return;
         }
 
-        $flightSearch = DB::transaction(function () use ($validated, $results): FlightSearchOneWay {
-            $searchRecord = FlightSearchOneWay::query()->create([
-                'origin' => $validated['origin'],
-                'destination' => $validated['destination'],
-                'depart' => $validated['depart'],
-            ]);
-
-            foreach ($results as $flight) {
-                if ($flight['ticket_link'] === '') {
-                    continue;
-                }
-
-                $searchRecord->flights()->create($flight);
-            }
-
-            return $searchRecord;
-        });
-
-        $this->searchId = $flightSearch->id;
+        $this->origin = $validated['origin'];
+        $this->destination = $validated['destination'];
+        $this->depart = $validated['depart'];
+        $this->noLowcost = $normalizedNoLowcost;
         $this->hasSearched = true;
         $this->resetPage();
     }
@@ -148,44 +137,171 @@ class FlightsList extends Component
         $this->dispatch('flights-filters-reset');
     }
 
-    public function render(): View
+    public function render(TravelpayoutsFlightsService $flightsService): View
     {
         $activeSearch = null;
         $flights = null;
 
-        if ($this->searchId !== null) {
-            $activeSearch = FlightSearchOneWay::query()->find($this->searchId);
+        if ($this->origin !== null && $this->destination !== null && $this->depart !== null) {
+            try {
+                $rawOffers = $this->fetchCachedOffers(
+                    origin: $this->origin,
+                    destination: $this->destination,
+                    depart: $this->depart,
+                    noLowcost: $this->noLowcost,
+                    flightsService: $flightsService,
+                );
 
-            if ($activeSearch !== null) {
-                $query = FlightOneWay::query()
-                    ->with('search')
-                    ->whereBelongsTo($activeSearch, 'search');
+                $activeSearch = [
+                    'origin' => $this->origin,
+                    'destination' => $this->destination,
+                    'depart' => CarbonImmutable::parse($this->depart),
+                ];
 
-                if ($this->search !== '') {
-                    $escaped = addcslashes($this->search, '%_\\');
-
-                    $query->where(function ($builder) use ($escaped): void {
-                        $builder->where('class', 'like', "%{$escaped}%")
-                            ->orWhere('ticket_link', 'like', "%{$escaped}%")
-                            ->orWhere('departure_at', 'like', "%{$escaped}%")
-                            ->orWhere('value', 'like', "%{$escaped}%")
-                            ->orWhereHas('search', function ($searchQuery) use ($escaped): void {
-                                $searchQuery->where('origin', 'like', "%{$escaped}%")
-                                    ->orWhere('destination', 'like', "%{$escaped}%");
-                            });
-                    });
-                }
-
-                $flights = $query
-                    ->orderBy('value')
-                    ->orderBy('departure_at')
-                    ->paginate($this->perPage);
+                $offers = $this->hydrateAndFilterOffers($rawOffers);
+                $flights = $this->paginateOffers($offers);
+            } catch (RuntimeException $exception) {
+                $this->logApiFailure($this->origin, $this->destination, $this->depart, $exception);
+                $this->errorMessage = $exception->getMessage();
             }
         }
 
         return view('livewire.vols.lists.flights-list', [
             'activeSearch' => $activeSearch,
             'flights' => $flights,
+        ]);
+    }
+
+    /**
+     * Fetch normalized flight arrays using a short-lived cache entry.
+     *
+     * @return list<array{
+     *     class: string|null,
+     *     value: float,
+     *     trip_duration: int|null,
+     *     departure_at: string,
+     *     ticket_link: string,
+     * }>
+     *
+     * @throws RuntimeException
+     */
+    private function fetchCachedOffers(
+        string $origin,
+        string $destination,
+        string $depart,
+        bool $noLowcost,
+        TravelpayoutsFlightsService $flightsService,
+    ): array {
+        $cacheKey = self::cacheKey($origin, $destination, $depart, $noLowcost);
+
+        /** @var list<array{class: string|null, value: float, trip_duration: int|null, departure_at: string, ticket_link: string}> */
+        return Cache::remember(
+            $cacheKey,
+            now()->addMinutes(self::CACHE_TTL_MINUTES),
+            function () use ($origin, $destination, $depart, $noLowcost, $flightsService): array {
+                $results = $flightsService->searchOneWay(
+                    origin: $origin,
+                    destination: $destination,
+                    departDate: $depart,
+                    limit: 30,
+                    noLowcost: $noLowcost,
+                );
+
+                return array_values(array_filter(
+                    $results,
+                    fn (array $flight): bool => $flight['ticket_link'] !== '',
+                ));
+            },
+        );
+    }
+
+    /**
+     * @param  list<array{
+     *     class: string|null,
+     *     value: float,
+     *     trip_duration: int|null,
+     *     departure_at: string,
+     *     ticket_link: string,
+     * }>  $rawOffers
+     * @return Collection<int, FlightOffer>
+     */
+    private function hydrateAndFilterOffers(array $rawOffers): Collection
+    {
+        $offers = collect($rawOffers)
+            ->map(fn (array $offer): FlightOffer => FlightOffer::fromArray(
+                (string) $this->origin,
+                (string) $this->destination,
+                $offer,
+            ));
+
+        if ($this->search !== '') {
+            $needle = Str::lower($this->search);
+
+            $offers = $offers->filter(function (FlightOffer $offer) use ($needle): bool {
+                $haystack = Str::lower(implode(' ', array_filter([
+                    $offer->origin,
+                    $offer->destination,
+                    $offer->class,
+                    $offer->class !== null ? __('flights.class_labels.'.$offer->class) : null,
+                    number_format($offer->value, 2, '.', ''),
+                    number_format($offer->value, 2, ',', '.'),
+                    $offer->departureAt->format('d/m/Y H:i'),
+                    $offer->departureAt->format('Y-m-d'),
+                    $offer->ticketLink,
+                ])));
+
+                return str_contains($haystack, $needle);
+            });
+        }
+
+        return $offers
+            ->sort(fn (FlightOffer $a, FlightOffer $b): int => ($a->value <=> $b->value)
+                ?: ($a->departureAt->timestamp <=> $b->departureAt->timestamp))
+            ->values();
+    }
+
+    /**
+     * @param  Collection<int, FlightOffer>  $offers
+     * @return LengthAwarePaginator<int, FlightOffer>
+     */
+    private function paginateOffers(Collection $offers): LengthAwarePaginator
+    {
+        $page = $this->getPage();
+
+        return new LengthAwarePaginator(
+            items: $offers->forPage($page, $this->perPage)->values(),
+            total: $offers->count(),
+            perPage: $this->perPage,
+            currentPage: $page,
+            options: [
+                'path' => Paginator::resolveCurrentPath(),
+                'pageName' => 'page',
+            ],
+        );
+    }
+
+    public static function cacheKey(string $origin, string $destination, string $depart, bool $noLowcost): string
+    {
+        $month = CarbonImmutable::parse($depart)->format('Y-m');
+
+        return "flights:one-way:{$origin}:{$destination}:{$month}:".($noLowcost ? '1' : '0');
+    }
+
+    private function clearActiveSearch(): void
+    {
+        $this->origin = null;
+        $this->destination = null;
+        $this->depart = null;
+    }
+
+    private function logApiFailure(string $origin, string $destination, string $depart, RuntimeException $exception): void
+    {
+        Log::warning('Error cercant vols a Travelpayouts', [
+            'origin' => $origin,
+            'destination' => $destination,
+            'depart' => $depart,
+            'message' => $exception->getMessage(),
+            'cause' => $exception->getPrevious()?->getMessage(),
         ]);
     }
 }

@@ -7,10 +7,8 @@ use App\Models\City;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\View\View;
 use Livewire\Attributes\Computed;
-use Livewire\Attributes\Title;
 use Livewire\Component;
 
-#[Title('Cercador de vols')]
 class VolsPage extends Component
 {
     public string $origin = '';
@@ -86,14 +84,14 @@ class VolsPage extends Component
             'depart' => ['required', 'date', 'after_or_equal:today'],
             'noLowcost' => ['boolean'],
         ], [
-            'origin.required' => 'Selecciona una ciutat d\'origen.',
-            'origin.exists' => 'La ciutat d\'origen no és vàlida.',
-            'destination.required' => 'Selecciona una ciutat de destí.',
-            'destination.exists' => 'La ciutat de destí no és vàlida.',
-            'destination.different' => 'La ciutat de destí ha de ser diferent de l\'origen.',
-            'depart.required' => 'Indica una data de sortida.',
-            'depart.date' => 'La data de sortida no és vàlida.',
-            'depart.after_or_equal' => 'La data de sortida no pot ser anterior a avui.',
+            'origin.required' => __('flights.validation.origin_required'),
+            'origin.exists' => __('flights.validation.origin_exists'),
+            'destination.required' => __('flights.validation.destination_required'),
+            'destination.exists' => __('flights.validation.destination_exists'),
+            'destination.different' => __('flights.validation.destination_different'),
+            'depart.required' => __('flights.validation.depart_required'),
+            'depart.date' => __('flights.validation.depart_date'),
+            'depart.after_or_equal' => __('flights.validation.depart_after_or_equal'),
         ]);
 
         $this->showOriginSuggestions = false;
@@ -141,7 +139,11 @@ class VolsPage extends Component
 
     public function render(): View
     {
-        return view('livewire.vols.pages.vols-page');
+        return view('livewire.vols.pages.vols-page')
+            ->title(__('flights.page_title'))
+            ->layoutData([
+                'metaDescription' => __('flights.meta_description'),
+            ]);
     }
 
     /**
